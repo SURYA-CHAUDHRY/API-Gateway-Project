@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="420" viewBox="0 0 800 420">
+  <rect width="800" height="420" fill="#111217"/>
+  <text x="24" y="40" fill="#f46800" font-family="system-ui,sans-serif" font-size="22" font-weight="bold">Grafana — API Gateway Dashboard</text>
+  <rect x="24" y="60" width="360" height="150" rx="4" fill="#181b1f" stroke="#2c3235"/>
+  <polyline points="40,180 80,150 120,165 160,120 200,130 240,100 280,115 320,95 360,110" fill="none" stroke="#5794f2" stroke-width="2"/>
+  <text x="32" y="82" fill="#8e8e8e" font-size="12" font-family="system-ui">Request rate</text>
+  <rect x="400" y="60" width="376" height="150" rx="4" fill="#181b1f" stroke="#2c3235"/>
+  <polyline points="416,180 480,140 544,155 608,110 672,125 736,95" fill="none" stroke="#73bf69" stroke-width="2"/>
+  <text x="408" y="82" fill="#8e8e8e" font-size="12" font-family="system-ui">Request latency (p95)</text>
+  <rect x="24" y="230" width="360" height="150" rx="4" fill="#181b1f" stroke="#2c3235"/>
+  <polyline points="40,350 100,340 160,345 220,320 280,330 340,310" fill="none" stroke="#f2495c" stroke-width="2"/>
+  <text x="32" y="252" fill="#8e8e8e" font-size="12" font-family="system-ui">Error rate (4xx / 5xx)</text>
+  <rect x="400" y="230" width="376" height="150" rx="4" fill="#181b1f" stroke="#2c3235"/>
+  <polyline points="416,350 480,320 544,335 608,300 672,310 736,290" fill="none" stroke="#b877d9" stroke-width="2"/>
+  <text x="408" y="252" fill="#8e8e8e" font-size="12" font-family="system-ui">Gateway runtime (memory / event loop)</text>
+  <text x="24" y="405" fill="#6b7280" font-family="system-ui,sans-serif" font-size="13">Auto-provisioned from docs/grafana/dashboards/ — open http://localhost:3001 (admin / admin)</text>
+</svg>

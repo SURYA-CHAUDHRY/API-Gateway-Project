@@ -4,38 +4,57 @@ services:
   gateway:
     build: ./gateway
     ports:
-      - "3000:3000"
+      - "${GATEWAY_PORT:-3000}:3000"
+    environment:
+      - NODE_ENV=production
+      - GATEWAY_PORT=3000
+      - REDIS_URL=redis://redis:6379
+      - USER_SERVICE_URL=http://user-service:4001
+      - ORDER_SERVICE_URL=http://order-service:4002
+      - JWT_SECRET=${JWT_SECRET:-change-me-in-production}
+    depends_on:
+      - redis
+      - user-service
+      - order-service
 
   user-service:
     build: ./services/user-service
     ports:
-      - "4001:4001"
+      - "${USER_SERVICE_PORT:-4001}:4001"
+    environment:
+      - USER_SERVICE_PORT=4001
 
   order-service:
     build: ./services/order-service
     ports:
-      - "4002:4002"
+      - "${ORDER_SERVICE_PORT:-4002}:4002"
+    environment:
+      - ORDER_SERVICE_PORT=4002
 
   redis:
-    image: redis
+    image: redis:7-alpine
     ports:
       - "6379:6379"
 
   prometheus:
     image: prom/prometheus
     ports:
-      - "9090:9090"
-
+      - "${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml
-
     depends_on:
       - gateway
 
   grafana:
-    image: grafana/grafana
+    image: grafana/grafana:11.4.0
     ports:
-      - "3001:3000"
-
+      - "${GRAFANA_PORT:-3001}:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./docs/grafana/provisioning:/etc/grafana/provisioning
+      - ./docs/grafana/dashboards:/var/lib/grafana/dashboards
     depends_on:
       - prometheus
