@@ -1,6 +1,5 @@
 const express = require("express");
 const jwt = require("jsonwebtoken");
-const config = require("../config");
 
 const router = express.Router();
 
@@ -24,8 +23,8 @@ const router = express.Router();
 router.get("/", (req, res) => {
   const token = jwt.sign(
     { userId: 1, role: "admin" },
-    config.jwt.secret,
-    { expiresIn: config.jwt.expiresIn }
+    process.env.JWT_SECRET,
+    { expiresIn: process.env.JWT_EXPIRES_IN || "1h" }
   );
   res.json({ token });
 });

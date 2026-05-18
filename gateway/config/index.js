@@ -1,12 +1,10 @@
-require("dotenv").config();
-
 const config = {
   env: process.env.NODE_ENV || "development",
-  port: Number(process.env.GATEWAY_PORT) || 3000,
+  port: Number(process.env.PORT || process.env.GATEWAY_PORT) || 3000,
   host: process.env.GATEWAY_HOST || "0.0.0.0",
 
   jwt: {
-    secret: process.env.JWT_SECRET || "mysecret",
+    secret: process.env.JWT_SECRET,
     expiresIn: process.env.JWT_EXPIRES_IN || "1h",
   },
 
@@ -16,11 +14,11 @@ const config = {
 
   services: {
     user: {
-      url: process.env.USER_SERVICE_URL || "http://user-service:4001",
+      url: process.env.USER_SERVICE_URL,
       healthPath: process.env.USER_SERVICE_HEALTH_PATH || "/health",
     },
     order: {
-      url: process.env.ORDER_SERVICE_URL || "http://order-service:4002",
+      url: process.env.ORDER_SERVICE_URL,
       healthPath: process.env.ORDER_SERVICE_HEALTH_PATH || "/health",
     },
   },

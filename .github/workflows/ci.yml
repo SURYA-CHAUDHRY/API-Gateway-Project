@@ -9,6 +9,10 @@ on:
 jobs:
   test-gateway:
     runs-on: ubuntu-latest
+    env:
+      JWT_SECRET: test-secret
+      USER_SERVICE_URL: http://localhost:4001
+      ORDER_SERVICE_URL: http://localhost:4002
     defaults:
       run:
         working-directory: gateway

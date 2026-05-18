@@ -53,7 +53,7 @@ router.use(
   authenticate,
   createProxyMiddleware(
     proxyOptions(
-      config.services.user.url,
+      process.env.USER_SERVICE_URL,
       "/api/users",
       "/users"
     )
@@ -84,7 +84,7 @@ router.use(
   authenticate,
   createProxyMiddleware(
     proxyOptions(
-      config.services.order.url,
+      process.env.ORDER_SERVICE_URL,
       "/api/orders",
       "/orders"
     )

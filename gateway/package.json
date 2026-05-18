@@ -9,7 +9,12 @@
     "test": "jest --forceExit --detectOpenHandles",
     "test:ci": "jest --ci --forceExit --detectOpenHandles --coverage"
   },
-  "keywords": ["api-gateway", "microservices", "redis", "prometheus"],
+  "keywords": [
+    "api-gateway",
+    "microservices",
+    "redis",
+    "prometheus"
+  ],
   "author": "Surya Chaudhary",
   "license": "ISC",
   "type": "commonjs",
@@ -34,7 +39,10 @@
   },
   "jest": {
     "testEnvironment": "node",
-    "testMatch": ["**/__tests__/**/*.test.js"],
+    "setupFiles": ["<rootDir>/jest.setup.js"],
+    "testMatch": [
+      "**/__tests__/**/*.test.js"
+    ],
     "collectCoverageFrom": [
       "routes/**/*.js",
       "middleware/errorHandler.js",
