@@ -95,6 +95,8 @@ api-gateway-project/
 
    ```bash
    docker compose up --build
+   # Prometheus/Grafana are heavy and opt-in (local only):
+   docker compose --profile observability up --build
    ```
 
 5. Verify:
@@ -127,6 +129,23 @@ cp .env.example .env
 # Point REDIS_URL, USER_SERVICE_URL, ORDER_SERVICE_URL to running instances
 npm install
 npm run dev
+```
+
+### Production — shared AWS free-tier EC2
+
+Deploys onto an existing `t2/t3.micro` instance alongside another Docker
+project: slim Alpine images pulled from GHCR (built by GitHub Actions, so
+nothing builds on the 1 GB box), Redis/services internal-only, hard memory
+limits, no Prometheus/Grafana, optional Caddy HTTPS on a DuckDNS hostname,
+and the demo `/token` endpoint disabled. Full runbook (free-tier costs,
+Security Group, Elastic IP, deploy/update/rollback):
+**[docs/DEPLOY-AWS.md](docs/DEPLOY-AWS.md)** — quick version on EC2:
+
+```bash
+git clone https://github.com/SURYA-CHAUDHRY/API-Gateway-Project.git
+cd API-Gateway-Project
+cp .env.production.example .env.production   # set JWT_SECRET etc.
+./deploy/ec2-setup.sh && ./deploy/deploy.sh  # add --https for DuckDNS + HTTPS
 ```
 
 ### Run tests
@@ -199,6 +218,11 @@ GitHub Actions runs on every push and pull request to `main` / `master`:
 - Smoke tests for user-service and order-service `/health` endpoints
 
 Workflow: [.github/workflows/ci.yml](.github/workflows/ci.yml)
+
+On pushes to `main`, [.github/workflows/publish.yml](.github/workflows/publish.yml)
+also builds the three production images and pushes them to GHCR
+(`ghcr.io/surya-chaudhry/api-gateway-*`), which the EC2 deployment pulls
+via `./deploy/deploy.sh`. See [docs/DEPLOY-AWS.md](docs/DEPLOY-AWS.md).
 
 ## API documentation
 

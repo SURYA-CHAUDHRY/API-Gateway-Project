@@ -7,11 +7,20 @@ const { metricsMiddleware } = require("./middleware/metrics");
 const { notFoundHandler, errorHandler } = require("./middleware/errorHandler");
 const routes = require("./routes");
 const swaggerSpec = require("./docs/swagger");
+const config = require("./config");
 
 const app = express();
 
-app.use(morgan("dev"));
-app.use(express.json());
+app.disable("x-powered-by");
+if (config.trustProxy > 0) {
+  app.set("trust proxy", config.trustProxy);
+}
+
+// morgan("dev") is noisy + CPU-heavy in prod; winston requestLogger covers it.
+if (config.env !== "production") {
+  app.use(morgan("dev"));
+}
+app.use(express.json({ limit: "1mb" }));
 app.use(rateLimiter);
 app.use(requestLogger);
 app.use(metricsMiddleware);

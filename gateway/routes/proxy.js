@@ -2,19 +2,61 @@ const express = require("express");
 const { createProxyMiddleware } = require("http-proxy-middleware");
 const authenticate = require("../middleware/auth");
 const cache = require("../middleware/cache");
+const redisClient = require("../utils/redisClient");
 const config = require("../config");
 const { AppError } = require("../middleware/errorHandler");
 const { orderServiceBreaker } = require("../services/orderService");
 
 const router = express.Router();
 
-function proxyOptions(target, pathFilter, rewriteTo) {
+function proxyOptions(target, rewriteTo) {
   return {
     target,
     changeOrigin: true,
-    pathFilter,
-    pathRewrite: { [`^${pathFilter}`]: rewriteTo },
+    pathRewrite: (path) => `${rewriteTo}${path}`,
+    selfHandleResponse: true,
     on: {
+      proxyRes(proxyRes, req, res) {
+        const chunks = [];
+
+        proxyRes.on("data", (chunk) => chunks.push(chunk));
+
+        proxyRes.on("end", () => {
+          const body = Buffer.concat(chunks);
+
+          if (
+            req.cacheKey &&
+            proxyRes.statusCode >= 200 &&
+            proxyRes.statusCode < 300
+          ) {
+            redisClient
+              .set(
+                req.cacheKey,
+                JSON.stringify({
+                  status: proxyRes.statusCode,
+                  contentType: proxyRes.headers["content-type"],
+                  body: body.toString("utf8"),
+                }),
+                { EX: req.cacheTtl }
+              )
+              .catch((err) => console.error("Cache write error:", err));
+          }
+
+          res.statusCode = proxyRes.statusCode;
+
+          Object.entries(proxyRes.headers).forEach(([name, value]) => {
+            if (
+              value !== undefined &&
+              name.toLowerCase() !== "content-length" &&
+              name.toLowerCase() !== "transfer-encoding"
+            ) {
+              res.setHeader(name, value);
+            }
+          });
+
+          res.end(body);
+        });
+      },
       error(err, req, res) {
         res.status(503).json({
           success: false,
@@ -49,14 +91,10 @@ function proxyOptions(target, pathFilter, rewriteTo) {
  */
 router.use(
   "/api/users",
-  cache(config.cache.defaultTtlSeconds),
   authenticate,
+  cache(config.cache.defaultTtlSeconds),
   createProxyMiddleware(
-    proxyOptions(
-      process.env.USER_SERVICE_URL,
-      "/api/users",
-      "/users"
-    )
+    proxyOptions(process.env.USER_SERVICE_URL, "/users")
   )
 );
 
@@ -80,14 +118,10 @@ router.use(
  */
 router.use(
   "/api/orders",
-  cache(config.cache.defaultTtlSeconds),
   authenticate,
+  cache(config.cache.defaultTtlSeconds),
   createProxyMiddleware(
-    proxyOptions(
-      process.env.ORDER_SERVICE_URL,
-      "/api/orders",
-      "/orders"
-    )
+    proxyOptions(process.env.ORDER_SERVICE_URL, "/orders")
   )
 );
 

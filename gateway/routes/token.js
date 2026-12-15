@@ -1,5 +1,6 @@
 const express = require("express");
 const jwt = require("jsonwebtoken");
+const config = require("../config");
 
 const router = express.Router();
 
@@ -21,6 +22,12 @@ const router = express.Router();
  *                   type: string
  */
 router.get("/", (req, res) => {
+  if (!config.enableDemoToken) {
+    return res.status(404).json({
+      success: false,
+      error: { code: "NOT_FOUND", message: "Demo token endpoint is disabled" },
+    });
+  }
   const token = jwt.sign(
     { userId: 1, role: "admin" },
     process.env.JWT_SECRET,

@@ -1,5 +1,6 @@
-version: "3"
-
+# Local development stack. Prometheus/Grafana are heavy (~300MB+ RAM
+# combined) and are NOT started by default — opt in only when you need them:
+#   docker compose --profile observability up --build
 services:
   gateway:
     build: ./gateway
@@ -38,6 +39,7 @@ services:
 
   prometheus:
     image: prom/prometheus
+    profiles: ["observability"]
     ports:
       - "${PROMETHEUS_PORT:-9090}:9090"
     volumes:
@@ -47,6 +49,7 @@ services:
 
   grafana:
     image: grafana/grafana:11.4.0
+    profiles: ["observability"]
     ports:
       - "${GRAFANA_PORT:-3001}:3000"
     environment:

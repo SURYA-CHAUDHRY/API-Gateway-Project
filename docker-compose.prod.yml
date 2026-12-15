@@ -1,0 +1,162 @@
+# Production stack for a SHARED AWS free-tier EC2 (t2/t3.micro = 1GB RAM /
+# 2 vCPU) that already runs another project. See docs/DEPLOY-AWS.md.
+#
+# Differences vs docker-compose.yml (local dev):
+#  - No Prometheus/Grafana (they alone would OOM a 1GB instance).
+#  - redis/user-service/order-service have NO host ports (docker-internal
+#    network only) => no port conflicts with the other project, nothing
+#    extra to open in the Security Group.
+#  - Hard memory/CPU ceilings + log rotation so this project's containers
+#    cannot starve the co-hosted project.
+#  - Images are pulled from GHCR (built by GitHub Actions) so nothing is
+#    built on the 1GB box. `build:` is kept as a fallback
+#    (`./deploy/deploy.sh --build`).
+#  - Optional Caddy reverse proxy (profile "https") for automatic HTTPS
+#    on a DuckDNS hostname. Only enable if 80/443 are free on this instance.
+#
+# Usage (on EC2):
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d
+#   docker compose -f docker-compose.prod.yml --env-file .env.production --profile https up -d
+#
+# GHCR owner below is hardcoded; if you fork under another account, change
+# `surya-chaudhry` in this file and in .github/workflows/publish.yml.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  gateway:
+    image: ghcr.io/surya-chaudhry/api-gateway-gateway:${IMAGE_TAG:-latest}
+    build: ./gateway
+    container_name: api-gw-gateway
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: "0.6"
+    ports:
+      # Only published port in HTTP mode. Change GATEWAY_PORT in
+      # .env.production if 3000 is already taken by the other project.
+      - "${GATEWAY_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      GATEWAY_PORT: "3000"
+      REDIS_URL: redis://redis:6379
+      USER_SERVICE_URL: http://user-service:4001
+      ORDER_SERVICE_URL: http://order-service:4002
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env.production (openssl rand -hex 32)}"
+      ENABLE_DEMO_TOKEN: "${ENABLE_DEMO_TOKEN:-false}"
+      # Set TRUST_PROXY=1 ONLY with the https profile (Caddy in front).
+      TRUST_PROXY: "${TRUST_PROXY:-}"
+      RATE_LIMIT_MAX: "${RATE_LIMIT_MAX:-100}"
+      NODE_OPTIONS: "--max-old-space-size=192"
+    depends_on:
+      redis:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+    networks:
+      - api-gateway-net
+
+  user-service:
+    image: ghcr.io/surya-chaudhry/api-gateway-user-service:${IMAGE_TAG:-latest}
+    build: ./services/user-service
+    container_name: api-gw-user-service
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: "0.3"
+    environment:
+      USER_SERVICE_PORT: "4001"
+      NODE_OPTIONS: "--max-old-space-size=96"
+    networks:
+      - api-gateway-net
+
+  order-service:
+    image: ghcr.io/surya-chaudhry/api-gateway-order-service:${IMAGE_TAG:-latest}
+    build: ./services/order-service
+    container_name: api-gw-order-service
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: "0.3"
+    environment:
+      ORDER_SERVICE_PORT: "4002"
+      NODE_OPTIONS: "--max-old-space-size=96"
+    networks:
+      - api-gateway-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: api-gw-redis
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 96m
+    memswap_limit: 96m
+    cpus: "0.25"
+    # Cache/rate-limit data only: no persistence, hard 64MB eviction cap.
+    command:
+      - redis-server
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      - api-gateway-net
+
+  # Optional: automatic HTTPS (Let's Encrypt) for a DuckDNS hostname.
+  # Requires DUCKDNS_DOMAIN in .env.production, DNS pointing at this
+  # instance, and ports 80/443 free (not used by the other project).
+  caddy:
+    image: caddy:2-alpine
+    container_name: api-gw-caddy
+    profiles: ["https"]
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: "0.25"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      # Not :? — compose interpolates even profile-disabled services, which
+      # would break HTTP-only deploys. deploy.sh validates it for --https.
+      DUCKDNS_DOMAIN: "${DUCKDNS_DOMAIN:-}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - api-gw-caddy-data:/data
+      - api-gw-caddy-config:/config
+    depends_on:
+      - gateway
+    networks:
+      - api-gateway-net
+
+networks:
+  api-gateway-net:
+    name: api-gateway-net
+    driver: bridge
+
+volumes:
+  api-gw-caddy-data:
+    name: api-gw-caddy-data
+  api-gw-caddy-config:
+    name: api-gw-caddy-config

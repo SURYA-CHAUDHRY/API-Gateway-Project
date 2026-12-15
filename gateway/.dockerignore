@@ -1,0 +1,11 @@
+node_modules
+.env
+.env.*
+!.env.example
+coverage
+__tests__
+jest.setup.js
+*.log
+Dockerfile
+.dockerignore
+.DS_Store

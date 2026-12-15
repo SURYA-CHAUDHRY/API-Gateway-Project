@@ -32,6 +32,19 @@ const config = {
     defaultTtlSeconds: Number(process.env.CACHE_TTL_SECONDS) || 30,
   },
 
+  // GET /token issues an admin JWT to anyone who calls it. Enabled outside
+  // production; keep disabled (default) on the public EC2 deployment and
+  // mint tokens locally instead — see docs/DEPLOY-AWS.md.
+  enableDemoToken:
+    process.env.ENABLE_DEMO_TOKEN !== undefined
+      ? process.env.ENABLE_DEMO_TOKEN === "true"
+      : process.env.NODE_ENV !== "production",
+
+  // Hops of trusted proxies (Caddy) in front of the gateway. Needed so
+  // req.ip (rate limiting) is the real client IP. Set TRUST_PROXY=1 only
+  // when the https profile (Caddy) is in front; never when :3000 is public.
+  trustProxy: Number(process.env.TRUST_PROXY) || 0,
+
   circuitBreaker: {
     timeout: Number(process.env.CIRCUIT_BREAKER_TIMEOUT_MS) || 3000,
     errorThresholdPercentage:

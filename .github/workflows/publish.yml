@@ -1,0 +1,49 @@
+name: Publish images (GHCR)
+
+# Builds the three production images on GitHub's runners and pushes them to
+# GHCR, so the shared free-tier EC2 (1GB RAM) only ever *pulls* — it never
+# builds. On EC2: git pull && ./deploy/deploy.sh
+# Rollback: set IMAGE_TAG=<commit-sha> in .env.production and redeploy.
+# NOTE: after the first run, set each package to Public (repo -> Packages ->
+# api-gateway-* -> Package settings) or log in on EC2 with a read:packages PAT.
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - name: gateway
+            context: ./gateway
+          - name: user-service
+            context: ./services/user-service
+          - name: order-service
+            context: ./services/order-service
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: |
+            ghcr.io/surya-chaudhry/api-gateway-${{ matrix.name }}:latest
+            ghcr.io/surya-chaudhry/api-gateway-${{ matrix.name }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

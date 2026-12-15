@@ -1,0 +1,7 @@
+# Automatic HTTPS via Let's Encrypt. DUCKDNS_DOMAIN comes from
+# .env.production (e.g. surya-apigw.duckdns.org) and must resolve to this
+# EC2 instance's public IP before Caddy can issue the certificate.
+{$DUCKDNS_DOMAIN} {
+	encode gzip
+	reverse_proxy gateway:3000
+}
