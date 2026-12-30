@@ -13,7 +13,17 @@ function authenticate(req, res, next) {
     });
   }
 
-  const token = authHeader.split(" ")[1];
+  const [scheme, token] = authHeader.split(" ");
+
+  if (!token || scheme.toLowerCase() !== "bearer") {
+    return res.status(401).json({
+      success: false,
+      error: {
+        code: "INVALID_TOKEN",
+        message: "Invalid or expired token",
+      },
+    });
+  }
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);

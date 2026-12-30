@@ -11,8 +11,13 @@
 #  - Images are pulled from GHCR (built by GitHub Actions) so nothing is
 #    built on the 1GB box. `build:` is kept as a fallback
 #    (`./deploy/deploy.sh --build`).
-#  - Optional Caddy reverse proxy (profile "https") for automatic HTTPS
-#    on a DuckDNS hostname. Only enable if 80/443 are free on this instance.
+#  - HTTPS is REQUIRED on the live deployment: Caddy (profile "https",
+#    enabled by default in deploy.sh) is the only public entry point and
+#    the gateway port itself is bound to 127.0.0.1 on the host, so nobody
+#    can reach (or log in to) the gateway over plaintext HTTP. An insecure
+#    HTTP mode exists only as an explicit escape hatch for a shared box
+#    where another project's proxy already terminates TLS:
+#    ./deploy/deploy.sh --allow-http  (never accept logins over it).
 #
 # Usage (on EC2):
 #   docker compose -f docker-compose.prod.yml --env-file .env.production up -d
@@ -38,9 +43,10 @@ services:
     memswap_limit: 256m
     cpus: "0.6"
     ports:
-      # Only published port in HTTP mode. Change GATEWAY_PORT in
-      # .env.production if 3000 is already taken by the other project.
-      - "${GATEWAY_PORT:-3000}:3000"
+      # Bound to the host loopback ONLY: external traffic must arrive via
+      # Caddy on 80/443 (HTTPS). Change GATEWAY_PORT in .env.production if
+      # 3000 is already taken by the other project (host-local port).
+      - "127.0.0.1:${GATEWAY_PORT:-3000}:3000"
     environment:
       NODE_ENV: production
       GATEWAY_PORT: "3000"
@@ -49,8 +55,11 @@ services:
       ORDER_SERVICE_URL: http://order-service:4002
       JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env.production (openssl rand -hex 32)}"
       ENABLE_DEMO_TOKEN: "${ENABLE_DEMO_TOKEN:-false}"
-      # Set TRUST_PROXY=1 ONLY with the https profile (Caddy in front).
-      TRUST_PROXY: "${TRUST_PROXY:-}"
+      # TRUST_PROXY=1 + REQUIRE_HTTPS=true are the HTTPS-mode defaults
+      # (deploy.sh sets them explicitly; --allow-http sets both off).
+      TRUST_PROXY: "${TRUST_PROXY:-1}"
+      REQUIRE_HTTPS: "${REQUIRE_HTTPS:-true}"
+      CACHE_ENABLED: "${CACHE_ENABLED:-true}"
       RATE_LIMIT_MAX: "${RATE_LIMIT_MAX:-100}"
       NODE_OPTIONS: "--max-old-space-size=192"
     depends_on:

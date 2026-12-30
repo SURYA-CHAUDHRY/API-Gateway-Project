@@ -1,7 +1,14 @@
 const redisClient = require("../utils/redisClient");
+const config = require("../config");
 
 function cache(duration = 30) {
   return async (req, res, next) => {
+    // CACHE_ENABLED=false: skip cache reads entirely and don't set
+    // req.cacheKey, so the proxy also skips cache writes. This is the
+    // switch used to measure the cache's effect in load tests.
+    if (!config.cache.enabled) {
+      return next();
+    }
     const user = req.user ? req.user.userId : "anon";
     const key = `cache:${user}:${req.originalUrl}`;
 

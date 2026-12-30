@@ -1,7 +1,16 @@
 # Automatic HTTPS via Let's Encrypt. DUCKDNS_DOMAIN comes from
 # .env.production (e.g. surya-apigw.duckdns.org) and must resolve to this
-# EC2 instance's public IP before Caddy can issue the certificate.
+# instance's public IP before Caddy can issue the certificate.
+# Caddy automatically redirects http:// -> https:// for this site; the
+# gateway itself also enforces HTTPS (REQUIRE_HTTPS) and sets HSTS below.
 {$DUCKDNS_DOMAIN} {
 	encode gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+
 	reverse_proxy gateway:3000
 }

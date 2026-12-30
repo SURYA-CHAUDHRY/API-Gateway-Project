@@ -1,11 +1,14 @@
 const CircuitBreaker = require("opossum");
 const config = require("../config");
 
-function createBreaker(asyncFunction) {
+// overrides lets callers/tests tune a breaker (e.g. a short resetTimeout)
+// without changing the env-driven defaults for the real services.
+function createBreaker(asyncFunction, overrides = {}) {
   const options = {
     timeout: config.circuitBreaker.timeout,
     errorThresholdPercentage: config.circuitBreaker.errorThresholdPercentage,
     resetTimeout: config.circuitBreaker.resetTimeout,
+    ...overrides,
   };
 
   const breaker = new CircuitBreaker(asyncFunction, options);

@@ -1,6 +1,7 @@
 const express = require("express");
 const morgan = require("morgan");
 const swaggerUi = require("swagger-ui-express");
+const forceHttps = require("./middleware/forceHttps");
 const rateLimiter = require("./middleware/rateLimiter");
 const requestLogger = require("./middleware/requestLogger");
 const { metricsMiddleware } = require("./middleware/metrics");
@@ -21,6 +22,9 @@ if (config.env !== "production") {
   app.use(morgan("dev"));
 }
 app.use(express.json({ limit: "1mb" }));
+// Redirect plain HTTP to HTTPS before anything else (incl. auth) runs.
+// No-op locally unless REQUIRE_HTTPS=true (live/prod deployment).
+app.use(forceHttps);
 app.use(rateLimiter);
 app.use(requestLogger);
 app.use(metricsMiddleware);

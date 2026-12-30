@@ -10,11 +10,19 @@ co-hosted project.
 ```text
 Internet ──► EC2 (t2/t3.micro, Ubuntu, Docker) ── other project (unchanged)
                 │
-                ├─ :443 (Caddy, optional) ─► gateway:3000 ─┬─► user-service:4001
-                └─ :3000 (HTTP mode)                       ├─► order-service:4002
+                └─ :443 HTTPS (Caddy, required) ─► gateway:3000 (127.0.0.1-bound)
+                                                           ├─► user-service:4001
+                                                           ├─► order-service:4002
                                                            └─► redis:6379 (cache/ratelimit)
         Prometheus/Grafana: NOT deployed here (local-only, --profile observability)
 ```
+
+HTTPS is not optional on the live deployment: `./deploy/deploy.sh` defaults
+to the Caddy HTTPS mode, the gateway port is loopback-bound on the host, and
+the gateway redirects any plain-HTTP request to HTTPS (`REQUIRE_HTTPS`)
+before auth runs — so JWTs are never accepted over plaintext. The single
+exception is `./deploy/deploy.sh --allow-http` for a box where a *different*
+proxy already terminates TLS; never hand out logins on that mode.
 
 ## 0. Know your actual free-tier status (2 minutes, AWS Console)
 
@@ -55,10 +63,12 @@ ss -tlnp        # note anything already on 80, 443, 3000
 Decide from that output:
 
 - **Port 3000 free?** If not, pick another, e.g. `3002`, for `GATEWAY_PORT`.
-- **Ports 80/443 free?** If your other project terminates HTTPS itself
-  (host Nginx/Caddy, or a container publishing 443), do **not** enable the
-  Caddy profile here — use HTTP mode (step 5) and optionally add this
-  gateway as an upstream in that existing proxy later.
+- **Ports 80/443 free?** They must be, for the required HTTPS mode. If your
+  other project terminates HTTPS itself (host Nginx/Caddy, or a container
+  publishing 443), add this gateway as an upstream in that existing proxy —
+  that proxy is then your TLS terminator. Only in that specific case use
+  `./deploy/deploy.sh --allow-http` (step 5) and treat that proxy's HTTPS
+  as the login boundary; never expose `--allow-http` port 3000 directly.
 - **RAM headroom:** this stack's caps sum to 736 MB (step 4). If
   `docker stats` shows the other project already using >400 MB, lower the
   gateway cap from `256m` to `192m` in `docker-compose.prod.yml` first.
@@ -71,8 +81,8 @@ Prometheus/Grafana are **not** published and need no rules:
 | Port | Source | When |
 |---|---|---|
 | 22 | My IP | SSH (tighten from `0.0.0.0/0` if it's currently open) |
-| 3000 (or your `GATEWAY_PORT`) | `0.0.0.0/0` | HTTP mode only |
-| 80, 443 | `0.0.0.0/0` | HTTPS/Caddy mode only |
+| 80, 443 | `0.0.0.0/0` | HTTPS/Caddy mode (**required** for the live deployment) |
+| 3000 (or your `GATEWAY_PORT`) | — none — | Bound to `127.0.0.1` on the host in `docker-compose.prod.yml`; no Security Group rule, unreachable from the internet |
 
 ## 3. DuckDNS + Elastic IP
 
@@ -110,7 +120,7 @@ far lower; `memswap_limit` prevents swap-thrashing your other project):
 | `api-gw-redis` | 96 MB | `--maxmemory 64mb`, no persistence |
 | `api-gw-caddy` (https only) | 128 MB | — |
 
-## 5. Deploy — HTTP first, verify, then HTTPS
+## 5. Deploy — HTTPS from the start (required before anyone logs in)
 
 Images are built by GitHub Actions and published to GHCR on every push to
 `main` (`.github/workflows/publish.yml`), so the EC2 box only pulls — no
@@ -122,12 +132,22 @@ on EC2. If the pull fails, `deploy.sh` automatically falls back to building
 locally (`--build` forces that).
 
 ```bash
-./deploy/deploy.sh            # HTTP on :$GATEWAY_PORT
+./deploy/deploy.sh            # HTTPS mode (default; --https is the same thing)
 ```
+
+This starts Caddy on 80/443 (generic cert issuance for `DUCKDNS_DOMAIN`,
+HTTP→HTTPS redirect, HSTS), forces `TRUST_PROXY=1` + `REQUIRE_HTTPS=true`
+on the gateway, and keeps the gateway's own port on host loopback only.
+`deploy.sh` refuses HTTPS mode without `DUCKDNS_DOMAIN` set — there is no
+silent HTTP fallback. (`./deploy/deploy.sh --allow-http` exists only for the
+shared-box case in step 1 where another proxy already terminates TLS.)
 
 Verify (note: in production the demo `GET /token` is **disabled** — it would
 hand an admin JWT to anyone. Mint a token inside the container instead,
-using the same secret):
+using the same secret. Host-local checks over `http://127.0.0.1:...` still
+work because the port is loopback-bound and the gateway exempts host-local/private
+clients (Docker rewrites the host source IP to the bridge gateway) from
+the HTTPS redirect; external clients cannot use that path):
 
 ```bash
 curl -s http://127.0.0.1:${GATEWAY_PORT:-3000}/health | jq .
@@ -138,8 +158,9 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:${GATEWAY_PORT:-3000}/ap
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:${GATEWAY_PORT:-3000}/api/orders
 ```
 
-Then from your laptop: `curl http://<elastic-ip>:<port>/health`.
-Swagger UI is at `http://<elastic-ip>:<port>/api-docs`.
+Then from your laptop: `curl https://<duckdns-domain>/health` (first cert
+issuance can take a minute right after deploy — see `docker logs api-gw-caddy`
+if it fails). Swagger UI is at `https://<duckdns-domain>/api-docs`.
 
 DuckDNS upkeep (needed after any IP change, harmless otherwise):
 
@@ -148,25 +169,24 @@ DuckDNS upkeep (needed after any IP change, harmless otherwise):
 ( crontab -l 2>/dev/null; echo "*/5 * * * * cd $PWD && ./deploy/duckdns-update.sh >>/var/log/duckdns.log 2>&1" ) | crontab -
 ```
 
-### HTTPS mode (only if 80/443 are free)
+### How HTTPS is enforced
 
-```bash
-# in .env.production: TRUST_PROXY=1   (so rate limiting sees real client IPs)
-./deploy/deploy.sh --https
-```
-
-Caddy obtains a Let's Encrypt certificate automatically for
-`DUCKDNS_DOMAIN` (DNS must resolve to this instance and 80/443 must be
-reachable). Afterwards use `https://surya-apigw.duckdns.org/health` and
-`/api-docs`. If issuance fails, check `docker logs api-gw-caddy` — almost
-always DNS not yet pointing here, or 80/443 held by the other project.
+Caddy obtains a Let's Encrypt certificate automatically for `DUCKDNS_DOMAIN`
+(DNS must resolve to this instance and 80/443 must be reachable), redirects
+`http://` → `https://`, and sets HSTS. Behind it, the gateway runs with
+`TRUST_PROXY=1` (real client IPs for rate limiting) and `REQUIRE_HTTPS=true`:
+any plain-HTTP request that somehow reaches the gateway (e.g. misrouted to
+the loopback port) is redirected to HTTPS before auth, and HTTPS responses
+carry `Strict-Transport-Security`. The gateway port itself is published only
+on `127.0.0.1`, so there is no plaintext path from the internet at all.
+If issuance fails, check `docker logs api-gw-caddy` — almost always DNS not
+yet pointing here, or 80/443 held by the other project (then see step 1).
 
 ## 6. Updates & rollback
 
 ```bash
 # after pushing to main and Actions finishing:
-cd API-Gateway-Project && git pull && ./deploy/deploy.sh            # HTTP
-cd API-Gateway-Project && git pull && ./deploy/deploy.sh --https    # HTTPS
+cd API-Gateway-Project && git pull && ./deploy/deploy.sh            # HTTPS (default)
 # rollback: set IMAGE_TAG=<full-commit-sha> in .env.production, then redeploy
 ```
 
@@ -188,7 +208,7 @@ docker stats --no-stream
 | `/health` reports redis down | `docker logs api-gw-redis`; gateway fails open (rate-limit/cache bypassed) rather than crashing |
 | Everything → 429 | Rate limit is per-IP; behind Caddy you forgot `TRUST_PROXY=1`, so all clients share one bucket |
 | DuckDNS name doesn't resolve | Run `./deploy/duckdns-update.sh`, confirm the Elastic IP association, check cron with `crontab -l` |
-| HTTPS cert never issued | DNS not pointing at instance yet, or 80/443 already used by the other project → stay on HTTP mode |
+| HTTPS cert never issued | DNS not pointing at instance yet, or 80/443 already used by the other project → free 80/443, or terminate TLS in that existing proxy and use `--allow-http` behind it (never expose port 3000 directly) |
 | Instance unreachable from internet | Security Group inbound for the chosen port (step 2); `curl` from the instance itself bypasses the SG, so test from your laptop |
 | Container keeps restarting / OOM | `docker stats` + `dmesg \| tail` for OOM-kills; lower caps in `docker-compose.prod.yml`, confirm the 2 GB swap from `ec2-setup.sh` is active (`free -h`) |
 | Port already in use on `up` | Another project holds it: pick a different `GATEWAY_PORT` (step 1) |

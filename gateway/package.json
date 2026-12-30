@@ -45,7 +45,8 @@
     ],
     "collectCoverageFrom": [
       "routes/**/*.js",
-      "middleware/errorHandler.js",
+      "middleware/**/*.js",
+      "utils/circuitBreaker.js",
       "services/healthService.js"
     ]
   }

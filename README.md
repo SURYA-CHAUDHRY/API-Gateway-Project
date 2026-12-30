@@ -7,14 +7,17 @@ A production-style **API Gateway** built with Node.js, Express, Redis, Prometheu
 ```mermaid
 flowchart TB
     Client([Client / Browser])
-    GW[API Gateway :3000]
+    Caddy[Caddy :80/:443<br/>HTTPS terminator + HSTS<br/>live deployment only]
+    GW[API Gateway :3000<br/>127.0.0.1-bound on EC2]
     Redis[(Redis :6379)]
     US[User Service :4001]
     OS[Order Service :4002]
     Prom[Prometheus :9090]
     Graf[Grafana :3001]
 
-    Client -->|JWT + /api/*| GW
+    Client -->|"HTTPS (live) · JWT + /api/*"| Caddy
+    Client -.->|"HTTP loopback only (local dev)"| GW
+    Caddy -->|HTTP over Docker network| GW
     GW --> Redis
     GW --> US
     GW --> OS
@@ -24,7 +27,8 @@ flowchart TB
 
 | Component | Role |
 |-----------|------|
-| **Gateway** | Auth, rate limit, cache, proxy, metrics, health aggregation |
+| **Caddy** | TLS termination (Let's Encrypt) for the live deployment; HTTP→HTTPS redirect + HSTS. The gateway port is loopback-bound in prod, so HTTPS is the only way in — nobody can log in over plaintext |
+| **Gateway** | Auth, rate limit, cache, proxy, metrics, health aggregation; HTTPS enforcement (`REQUIRE_HTTPS`) behind the proxy |
 | **Redis** | Rate-limit counters and response cache |
 | **User / Order services** | Sample backends behind the gateway |
 | **Prometheus** | Scrapes gateway histogram metrics |
@@ -43,6 +47,10 @@ flowchart TB
 - **Swagger UI** at `/api-docs` with OpenAPI 3.0 spec
 - **Centralized error handling** with consistent JSON error shape
 - **Environment-based configuration** via `.env`
+- **HTTPS required on the live deployment** — Caddy terminates TLS, the gateway
+  port is bound to `127.0.0.1` only in `docker-compose.prod.yml`, and the gateway
+  itself redirects plain HTTP to HTTPS + sets HSTS (`REQUIRE_HTTPS=true`, on by
+  default in prod; `./deploy/deploy.sh --allow-http` is the only opt-out)
 - **GitHub Actions CI** — tests and Docker build on every push
 
 ## Project structure
@@ -59,6 +67,8 @@ api-gateway-project/
 ├── services/
 │   ├── user-service/
 │   └── order-service/
+├── scripts/
+│   └── load-test.js      # zero-dependency cache on/off load test (see Performance)
 ├── docs/
 │   ├── grafana/          # dashboard + provisioning
 │   └── images/           # README screenshots
@@ -131,21 +141,30 @@ npm install
 npm run dev
 ```
 
-### Production — shared AWS free-tier EC2
+### Production — shared AWS free-tier EC2 (HTTPS required)
 
 Deploys onto an existing `t2/t3.micro` instance alongside another Docker
 project: slim Alpine images pulled from GHCR (built by GitHub Actions, so
 nothing builds on the 1 GB box), Redis/services internal-only, hard memory
-limits, no Prometheus/Grafana, optional Caddy HTTPS on a DuckDNS hostname,
-and the demo `/token` endpoint disabled. Full runbook (free-tier costs,
-Security Group, Elastic IP, deploy/update/rollback):
+limits, no Prometheus/Grafana, and the demo `/token` endpoint disabled.
+
+**HTTPS is the default and is required before anyone logs in:** `./deploy/deploy.sh`
+brings up Caddy on 80/443 (Let's Encrypt cert for your DuckDNS hostname,
+HTTP→HTTPS redirect, HSTS) and the gateway container port is bound to
+`127.0.0.1` on the host only — external traffic can only arrive over HTTPS.
+Plain-HTTP requests that reach the gateway are redirected to HTTPS by the
+gateway itself (`REQUIRE_HTTPS`). The only opt-out is
+`./deploy/deploy.sh --allow-http`, for a box where another project's proxy
+already terminates TLS — never accept logins over that mode.
+Full runbook (free-tier costs, Security Group, Elastic IP, deploy/update/rollback):
 **[docs/DEPLOY-AWS.md](docs/DEPLOY-AWS.md)** — quick version on EC2:
 
 ```bash
 git clone https://github.com/SURYA-CHAUDHRY/API-Gateway-Project.git
 cd API-Gateway-Project
-cp .env.production.example .env.production   # set JWT_SECRET etc.
-./deploy/ec2-setup.sh && ./deploy/deploy.sh  # add --https for DuckDNS + HTTPS
+cp .env.production.example .env.production   # set JWT_SECRET, DUCKDNS_DOMAIN etc.
+./deploy/ec2-setup.sh && ./deploy/deploy.sh  # HTTPS by default (--https also works)
+curl https://<your-duckdns-domain>/health
 ```
 
 ### Run tests
@@ -155,6 +174,15 @@ cd gateway
 npm install
 npm test
 ```
+
+46 Jest/Supertest tests cover the areas that matter most: authentication
+(valid/expired/wrong-secret/wrong-scheme tokens) in `__tests__/auth.test.js`,
+rate limiting (limit boundary, per-IP buckets, Redis fail-open) in
+`__tests__/rateLimiter.test.js`, the circuit breaker (opens at threshold,
+fails fast while open, half-open recovery, `/test-breaker` 503) in
+`__tests__/circuitBreaker.test.js`, plus HTTPS enforcement
+(`__tests__/forceHttps.test.js`) and the cache toggle
+(`__tests__/cache.test.js`).
 
 ## Environment variables
 
@@ -167,8 +195,48 @@ npm test
 | `ORDER_SERVICE_URL` | `http://order-service:4002` | Order service base URL |
 | `RATE_LIMIT_MAX` | `100` | Max requests per IP per window |
 | `CACHE_TTL_SECONDS` | `30` | Default cache TTL for GET routes |
+| `CACHE_ENABLED` | `true` | Set `false` to bypass the response cache (load-test baseline) |
+| `REQUIRE_HTTPS` | `false` local / `true` prod | Redirect plain HTTP to HTTPS + HSTS (host-local/private sources exempt) |
+| `TRUST_PROXY` | `0` | Set `1` behind Caddy so rate limiting sees real client IPs |
+| `ENABLE_DEMO_TOKEN` | dev only | `GET /token` demo JWT; disabled in production |
 
 See [gateway/.env.example](gateway/.env.example) for the full list.
+
+## Performance (load test)
+
+Measured 2026-12-30 on an Apple M4 Mac (macOS, Docker Desktop; gateway and
+services as `node:20-alpine` containers) with
+[`scripts/load-test.js`](scripts/load-test.js): `GET /api/users` with a valid
+JWT, 2,000 requests at concurrency 20 after 50 untimed warmup requests,
+`RATE_LIMIT_MAX=100000` in both modes (so the test itself isn't throttled),
+Redis flushed and the gateway recreated between modes. Three runs per mode:
+
+| Run | Cache ON req/s | Cache ON p95 | Cache OFF req/s | Cache OFF p95 |
+|-----|---------------|--------------|-----------------|---------------|
+| 1 | 2,242 | 12.32 ms | 1,621 | 18.10 ms |
+| 2 | 1,988 | 14.69 ms | 1,743 | 17.64 ms |
+| 3 | 2,300 | 11.01 ms | 1,709 | 17.72 ms |
+| **Average** | **2,176 req/s** | **12.67 ms** | **1,691 req/s** | **17.82 ms** |
+
+Cache ON averaged **+29% throughput** and **−29% p95 latency** vs cache OFF
+(0 failed requests in any run). Treat the exact percentages as indicative:
+run-to-run variance was ±15% (a single 5,000-request pair actually reversed
+the ordering), and the sample upstream is an in-memory JSON stub, so most of
+each request's cost is auth + the rate limiter's Redis round-trips rather
+than upstream work — against a real database-backed service the cache's
+share of the win would be larger.
+
+Reproduce:
+
+```bash
+RATE_LIMIT_MAX=100000 CACHE_ENABLED=true docker compose up -d --build
+docker compose exec redis redis-cli FLUSHALL
+node scripts/load-test.js --label "cache ON" --requests 2000 --concurrency 20
+
+RATE_LIMIT_MAX=100000 CACHE_ENABLED=false docker compose up -d --force-recreate gateway
+docker compose exec redis redis-cli FLUSHALL
+node scripts/load-test.js --label "cache OFF" --requests 2000 --concurrency 20
+```
 
 ## Screenshots
 
@@ -231,7 +299,7 @@ via `./deploy/deploy.sh`. See [docs/DEPLOY-AWS.md](docs/DEPLOY-AWS.md).
 | `GET /` | No | Gateway info |
 | `GET /health` | No | Health aggregation |
 | `GET /metrics` | No | Prometheus metrics |
-| `GET /token` | No | Issue demo JWT |
+| `GET /token` | No | Issue demo JWT (**disabled in production**) |
 | `GET /api/users` | Bearer JWT | Proxy to user service |
 | `GET /api/orders` | Bearer JWT | Proxy to order service |
 | `GET /test-breaker` | No | Circuit breaker demo |

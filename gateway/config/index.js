@@ -30,7 +30,16 @@ const config = {
 
   cache: {
     defaultTtlSeconds: Number(process.env.CACHE_TTL_SECONDS) || 30,
+    // CACHE_ENABLED=false bypasses the response cache entirely (used for
+    // before/after load tests; see scripts/load-test.js).
+    enabled: process.env.CACHE_ENABLED !== "false",
   },
+
+  // When true, plain-HTTP requests are redirected to HTTPS (see
+  // middleware/forceHttps.js). Set only on the live deployment, where the
+  // gateway sits behind the Caddy HTTPS terminator (docker-compose.prod.yml
+  // defaults this to true; deploy.sh --allow-http turns it off).
+  requireHttps: process.env.REQUIRE_HTTPS === "true",
 
   // GET /token issues an admin JWT to anyone who calls it. Enabled outside
   // production; keep disabled (default) on the public EC2 deployment and
